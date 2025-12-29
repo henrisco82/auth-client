@@ -95,7 +95,7 @@ src/
 1. **Clone the repository**
    ```bash
    git clone <repository-url>
-   cd my-oauth-client
+   cd auth-client
    ```
 
 2. **Install dependencies**

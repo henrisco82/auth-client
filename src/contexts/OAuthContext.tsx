@@ -20,6 +20,7 @@ interface OAuthContextType {
   loading: boolean;
   error: string | null;
   userInfo: UserInfo | null;
+  isAuthenticated: boolean;
   login: () => Promise<void>;
   logout: () => void;
   getScopes: (scope: any) => string[];
@@ -34,12 +35,44 @@ const CLIENT_ID = 'client';
 const REDIRECT_URI = 'http://localhost:5173/authorized';
 const SCOPE = 'openid profile read write';
 
+// Session storage keys
+const TOKEN_KEY = 'auth_token';
+const USER_INFO_KEY = 'auth_user_info';
+
 export const OAuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const navigate = useNavigate();
-  const [token, setToken] = useState<string | null>(null);
+
+  // Initialize state from sessionStorage
+  const [token, setToken] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem(TOKEN_KEY);
+    } catch {
+      return null;
+    }
+  });
+
+  const [userInfo, setUserInfo] = useState<UserInfo | null>(() => {
+    try {
+      const stored = sessionStorage.getItem(USER_INFO_KEY);
+      return stored ? JSON.parse(stored) : null;
+    } catch {
+      return null;
+    }
+  });
+
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
-  const [userInfo, setUserInfo] = useState<UserInfo | null>(null);
+
+  // Helper function to get scopes as array regardless of format
+  const getScopes = (scope: any): string[] => {
+    if (Array.isArray(scope)) {
+      return scope;
+    }
+    if (typeof scope === 'string') {
+      return scope.split(' ');
+    }
+    return [];
+  };
 
   // Generate PKCE code verifier and challenge
   const generateCodeVerifier = (): string => {
@@ -59,17 +92,6 @@ export const OAuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       .replace(/\+/g, '-')
       .replace(/\//g, '_')
       .replace(/=/g, '');
-  };
-
-  // Helper function to get scopes as array regardless of format
-  const getScopes = (scope: any): string[] => {
-    if (Array.isArray(scope)) {
-      return scope;
-    }
-    if (typeof scope === 'string') {
-      return scope.split(' ');
-    }
-    return [];
   };
 
   // Check for authorization code in URL on component mount
@@ -129,14 +151,6 @@ export const OAuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       params.append('client_id', CLIENT_ID);
       params.append('code_verifier', codeVerifier);
 
-      console.log('Token exchange request:', {
-        url: `${AUTH_SERVER}/oauth2/token`,
-        code,
-        redirect_uri: REDIRECT_URI,
-        client_id: CLIENT_ID,
-        code_verifier: codeVerifier.substring(0, 10) + '...' // Log partial verifier for debugging
-      });
-
       const response = await fetch(`${AUTH_SERVER}/oauth2/token`, {
         method: 'POST',
         headers: {
@@ -146,18 +160,13 @@ export const OAuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         body: params,
       });
 
-      console.log('Token exchange response status:', response.status);
-
       if (!response.ok) {
         let errorMessage = `HTTP ${response.status}: ${response.statusText}`;
         try {
           const errorData = await response.json();
-          console.error('OAuth server error response:', errorData);
           errorMessage = errorData.error_description || errorData.error || errorMessage;
         } catch (e) {
-          // If we can't parse JSON, use the HTTP status
           const responseText = await response.text();
-          console.error('OAuth server response text:', responseText);
           if (responseText) {
             errorMessage += ` - ${responseText}`;
           }
@@ -166,10 +175,10 @@ export const OAuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       }
 
       const data = await response.json();
-      console.log('Token exchange successful');
 
-      // Store tokens in state only (memory)
+      // Store tokens in state and sessionStorage
       setToken(data.access_token);
+      sessionStorage.setItem(TOKEN_KEY, data.access_token);
 
       // Clean up
       sessionStorage.removeItem('code_verifier');
@@ -178,9 +187,9 @@ export const OAuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       // Fetch user info
       await fetchUserInfo(data.access_token);
 
-      // User is already on the authorized page after OAuth redirect, no need to navigate
+      // Navigate to dashboard after successful authentication
+      navigate('/dashboard');
     } catch (err) {
-      console.error('Token exchange error:', err);
       setError('Token exchange failed: ' + (err as Error).message);
     } finally {
       setLoading(false);
@@ -198,6 +207,7 @@ export const OAuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       if (response.ok) {
         const data: UserInfo = await response.json();
         setUserInfo(data);
+        sessionStorage.setItem(USER_INFO_KEY, JSON.stringify(data));
       } else {
         console.warn(`Userinfo endpoint returned ${response.status}: ${response.statusText}`);
         // Don't set userInfo if we can't fetch it - the token display will still work
@@ -211,6 +221,8 @@ export const OAuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const logout = (): void => {
     setToken(null);
     setUserInfo(null);
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(USER_INFO_KEY);
     sessionStorage.removeItem('code_verifier');
     navigate('/login');
   };
@@ -229,21 +241,14 @@ export const OAuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   };
 
   const tokenPayload: TokenPayload | null = token ? decodeJWT(token) : null;
-
-  // Debug: Log token payload for troubleshooting
-  React.useEffect(() => {
-    if (tokenPayload) {
-      console.log('Token payload:', tokenPayload);
-      console.log('Scope type:', typeof tokenPayload.scope);
-      console.log('Scope value:', tokenPayload.scope);
-    }
-  }, [tokenPayload]);
+  const isAuthenticated = !!token;
 
   const value: OAuthContextType = {
     token,
     loading,
     error,
     userInfo,
+    isAuthenticated,
     login,
     logout,
     getScopes,
@@ -257,6 +262,7 @@ export const OAuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   );
 };
 
+
 export const useOAuth = (): OAuthContextType => {
   const context = useContext(OAuthContext);
   if (context === undefined) {
@@ -264,3 +270,4 @@ export const useOAuth = (): OAuthContextType => {
   }
   return context;
 };
+

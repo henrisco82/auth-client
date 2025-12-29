@@ -1,5 +1,5 @@
 {
-  "name": "my-oauth-client",
+  "name": "auth-client",
   "private": true,
   "version": "0.0.0",
   "type": "module",
